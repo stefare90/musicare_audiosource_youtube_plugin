@@ -1,10 +1,10 @@
 import json
 import os
 import unittest
-from importlib.metadata import version as installed_version
 from unittest.mock import MagicMock, patch
 
 from musicare_audio_plugin_sdk import (
+    CONTRACT_VERSION,
     AudioQuality,
     Track,
     code_of,
@@ -49,7 +49,11 @@ class TestYouTubePluginUnit(unittest.TestCase):
         manifest = os.path.join(os.path.dirname(__file__), "..", "plugin.json")
         with open(manifest, encoding="utf-8") as fh:
             declared = json.load(fh)["pluginSdkVersion"]
-        self.assertEqual(declared, installed_version("musicare-audio-plugin-sdk"))
+        self.assertEqual(
+            declared,
+            CONTRACT_VERSION,
+            "plugin.json pluginSdkVersion must match the audio contract of the installed SDK",
+        )
 
     def test_plugin_declares_no_auth(self):
         with self.assertRaises(NotImplementedError):

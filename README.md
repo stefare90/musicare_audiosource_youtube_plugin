@@ -25,7 +25,8 @@ answers `unsupported` to `auth.*` calls, and nothing in `src/errors.py` maps a y
 
 A host serving the 2.0.0 contract rejects an archive declaring `1.0.0` (`^1.0.0` does not admit 2.0.0)
 and the app would be left without an audio source: the manifest and the installed SDK must move together
-(the anti-drift test in `test/unit_test.py` compares `pluginSdkVersion` with the installed SDK version).
+(the anti-drift test in `test/unit_test.py` compares `pluginSdkVersion` with
+`musicare_audio_plugin_sdk.CONTRACT_VERSION`, the contract version exposed by the installed SDK).
 
 ---
 
@@ -156,7 +157,7 @@ To ensure 100% dynamic, Over-The-Air (OTA) execution without triggering mobile O
 musicare_audiosource_template/
 ├── plugin.json               # Manifest metadata and SDK contract version
 ├── requirements.txt          # Runtime dependencies, vendored into plugin.zip (must be pure-Python)
-├── requirements-dev.txt      # Dev tooling only (SDK, auth contract, builder), never shipped
+├── requirements-dev.txt      # Dev tooling only (platform SDK + builder), never shipped
 ├── src/
 │   ├── __init__.py           # Package marker (loaded as a regular package by the host)
 │   ├── extractor.py          # Provider-specific search and stream URL extraction
@@ -178,6 +179,11 @@ musicare_audiosource_template/
 * **pip**: latest version
 * *(Optional for listening test)*: `mpv`, `ffplay`, or `vlc` (e.g. `sudo pacman -S mpv` on Arch Linux, or `brew install mpv` on macOS)
 
+The platform ships as one dev package, `musicare-plugin-sdk`, which provides the four import packages
+(`musicare_audio_plugin_sdk`, `musicare_metadata_plugin_sdk`, `musicare_plugin_auth`,
+`musicare_plugin_contract`). `musicare_audio_plugin_sdk.CONTRACT_VERSION` (`2.0.0`) is the contract
+version of the audio domain, i.e. what `pluginSdkVersion` must declare.
+
 ---
 
 ## 🚀 Getting Started
@@ -194,7 +200,7 @@ source .venv/bin/activate
 
 # (Optional) On Windows: .venv\Scripts\activate
 
-# Install runtime dependencies and development tooling (platform SDK, auth contract, builder)
+# Install runtime dependencies and development tooling (platform SDK + builder)
 pip install -r requirements-dev.txt
 ```
 

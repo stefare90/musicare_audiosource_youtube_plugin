@@ -89,14 +89,21 @@ uploads (`Beyoncé` → `beyonce`, `Måneskin` → `maneskin`, `però` → `pero
   This is what makes a plain upload beat its own `NEW VERSION`, `(HUGEL
   Remix)`, `(Live …)` or `(+ testo)` variant without any keyword list. When a
   song has both a plain official upload and a bracketed official sibling, the
-  plain one gets a further **+0.03 canonical bonus** — no channel, no keyword,
-  only the presence of the sibling variant.
+  plain one gets a further **+0.05 canonical bonus** — no channel, no keyword,
+  only the presence of the sibling variant. The bonus must outrun the noise a
+  marked variant collects on its own (views, YouTube position, a duration
+  closer to the metadata): measured on *Un giorno credi* — live upload, 1,43 M
+  views at position 3, 194 s — the live beat the plain 171 s upload by 0.0026
+  with a 0.03 bonus, so 0.05 is the value that lets the rule win. The same
+  rule must not overturn a **canonical** bracketed upload: `All The Small
+  Things (Official Music Video)` (position 0, 438 M views) leads the plain late
+  reupload by 0.13, far more than the bonus.
 - **YouTube position**: `1 − position/15`. The canonical upload is usually
   the first hit, so a later live/remix needs a better title/duration to win.
 - **Views**: `log10(1+views)` as a small tie-breaker only.
 
 **Score** = `0.30·title + 0.28·artist + 0.10·duration + 0.14·cleanliness +
-0.13·position + 0.05·views` (+0.03 canonical bonus where it applies), plus a
+0.13·position + 0.05·views` (+0.05 canonical bonus where it applies), plus a
 **+0.04 channel bonus** for the official channel (channel name contained in the
 artist name or vice versa, after stripping the YouTube-only suffixes
 `official`/`vevo`/`topic`/`music` — **including when attached**, as in
@@ -114,12 +121,27 @@ An exact title by an unrelated artist is not enough: it is someone else's
 recording (the related-name tier is what covers `Creedence Clearwater
 Revisited` vs `Revival`).
 
+**Titles without words** (`🌈`, `✖️`, `?!`): the word recall does not exist for
+them, so it is reported as *not applicable* instead of `0.0` — returning zero
+rejected every candidate of *Moon Music*'s 🌈. The title gate is then skipped,
+but the other two stay mandatory, because they are the only identity proof
+left: **the artist match** and **the duration** (Δ ≤ 15 s **including the
+official channel**, whose exemption relies on the title saying it is the same
+song). A further **+0.10 glyph bonus** goes to candidates whose title contains
+the title's own run of symbols (presentation selectors such as `U+FE0F`
+ignored, so `✖️` and `✖` compare equal); it only orders the survivors, it never
+admits anything on its own.
+
 At most **10** candidates are returned. If nothing clears the floor the
 search returns `[]` — no junk fallback (loosen the floor instead).
 
 Known limit: a title that simply does not match YouTube's upload (`Headlight`
 vs `Headlights`) still scores 0 on the title and is rejected — that needs
-title matching, not a floor change.
+title matching, not a floor change. Also, a bracketed marker is a bracket: with
+the signals YouTube exposes in the cheap search phase, `(Live)` and
+`(Official Music Video)` are indistinguishable, so the plain-vs-variant rule is
+a weighted bonus (see above), not a keyword list — a variant whose own views
+and position outweigh 0.05 can still win.
 
 ## 🛡️ Player-client fallback (bot-check / age-gate)
 

@@ -10,6 +10,28 @@ class TestYouTubePluginRealApi(unittest.TestCase):
     def setUpClass(cls):
         cls.plugin = YouTubeAudioSourcePlugin()
 
+    def test_e2e_bennato_studio_upload_before_the_live(self):
+        # Measured 2026-12-03: the live video had 30x the views and a better
+        # YouTube position, and still won by 0.0026 before the canonical bonus
+        # was raised; the plain upload must lead.
+        track = Track(name="Un giorno credi", artists=["Edoardo Bennato"], duration_ms=218000)
+        candidates = self.plugin.search_candidates(track)
+
+        self.assertTrue(candidates, "Candidate search returned zero items")
+        self.assertNotIn("(", candidates[0].title)
+        for index, candidate in enumerate(candidates):
+            if "(live" in candidate.title.lower():
+                self.assertGreater(index, 0, "a live upload took the first slot")
+
+    def test_e2e_emoji_title_finds_the_official_upload(self):
+        # A symbol-only title has no words to compare: the artist and duration
+        # gates plus the glyph bonus must still return the right upload.
+        track = Track(name="🌈", artists=["Coldplay"], duration_ms=370000)
+        candidates = self.plugin.search_candidates(track)
+
+        self.assertTrue(candidates, "Candidate search returned zero items")
+        self.assertIn("🌈", candidates[0].title)
+
     def test_e2e_search_and_cdn_handshake(self):
         track = Track(name="Come Together", artists=["The Beatles"], duration_ms=259000)
         candidates = self.plugin.search_candidates(track)

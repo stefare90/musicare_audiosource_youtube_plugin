@@ -38,7 +38,7 @@ class TestYouTubePluginUnit(unittest.TestCase):
     def test_plugin_metadata(self):
         self.assertEqual(self.plugin.id, "org.musicare.audiosource.youtube")
         self.assertEqual(self.plugin.name, "YouTube Audio Source")
-        self.assertEqual(self.plugin.version, "1.3.0")
+        self.assertEqual(self.plugin.version, "1.3.1")
 
     def test_manifest_version_matches_plugin_version(self):
         manifest = os.path.join(os.path.dirname(__file__), "..", "plugin.json")
@@ -486,6 +486,83 @@ class TestSearchGates(unittest.TestCase):
         blinding = self.candidates("blinding_lights_multiword")
         self.assertEqual(blinding[0].id, "fHI8X4OXluQ")
         self.assertIn("XwxLwG2_Sxk", [candidate.id for candidate in blinding])
+
+    def test_title_recall_is_not_applicable_without_words(self):
+        # A symbol-only title cannot be compared word by word: 0.0 would mean
+        # "unrelated candidate", but the question does not apply at all.
+        self.assertIsNone(YouTubeExtractor._title_recall("Coldplay -  🌈 (Official Lyric Visualiser)", "🌈"))
+        self.assertIsNone(YouTubeExtractor._title_recall("🎧", "?"))
+        self.assertEqual(YouTubeExtractor._title_recall("Coldplay - Talk", "Talk"), 1.0)
+        self.assertEqual(YouTubeExtractor._title_recall("Nobody", "Talk"), 0.0)
+
+    def test_glyph_bonus_matches_the_symbols_of_the_title(self):
+        bonus = YouTubeExtractor._GLYPH_BONUS
+        cases = [
+            ("Coldplay -  🌈 (Official Lyric Visualiser)", "🌈"),
+            ("Coldplay - ✖ (Official Video)", "✖️"),
+            ("Sigur Rós - ♪ Untitled ♪", "♪"),
+            ("Brano † (Official)", "†"),
+            ("Song ?! (Official Video)", "?!"),
+            ("Song …", "…"),
+            ("Song 🌧️🌈 (Audio)", "🌧️🌈"),
+        ]
+        for candidate_title, track_title in cases:
+            with self.subTest(track=track_title):
+                self.assertEqual(
+                    YouTubeExtractor._glyph_bonus(candidate_title, track_title), bonus
+                )
+        self.assertEqual(YouTubeExtractor._glyph_bonus("Coldplay - Talk (Official Video)", "🌈"), 0.0)
+        self.assertEqual(YouTubeExtractor._glyph_bonus("Song 🌈 (Audio)", "🌧️🌈"), 0.0)
+        # A worded title needs no glyph signal: the word recall carries it.
+        self.assertEqual(YouTubeExtractor._glyph_bonus("Song 🌈", "Song"), 0.0)
+
+    def test_emoji_title_finds_the_official_uploads(self):
+        candidates = self.candidates("emoji_coldplay")
+        self.assertEqual([c.id for c in candidates], ["Q58HFVgZyUI", "COWzI8JVUtM"])
+        self.assertEqual(candidates[0].title, "Coldplay -  🌈 (Official Lyric Visualiser)")
+        self.assertTrue(
+            all(
+                YouTubeExtractor._is_official_channel(c.artist, ["Coldplay"])
+                for c in candidates
+            )
+        )
+
+    def test_emoji_title_with_another_artist_is_empty(self):
+        # No title words left, so the artist gate is the only identity proof and
+        # must never be relaxed.
+        self.assertEqual(self.candidates("emoji_coldplay", artists=["Nick Cave"]), [])
+
+    def test_emoji_title_keeps_the_duration_veto_on_official_uploads(self):
+        entries = [
+            {"id": "far", "title": "Coldplay - 🌈 (Official Video)", "uploader": "Coldplay", "duration": 300},
+            {"id": "near", "title": "Coldplay - 🌈 (Audio)", "uploader": "Coldplay", "duration": 365},
+        ]
+        track = Track(name="🌈", artists=["Coldplay"], duration_ms=370000)
+        self.assertEqual([c.id for c in YouTubeExtractor._rank_entries(entries, track)], ["near"])
+
+    def test_glyph_signal_decides_the_order_between_official_uploads(self):
+        # Same channel and same duration: only the title's own symbol separates
+        # the right upload from another song of the artist.
+        entries = [
+            {"id": "other", "title": "Coldplay - Talk (Official Video)", "uploader": "Coldplay", "duration": 370},
+            {"id": "right", "title": "Coldplay - 🌈 (Official Lyric Visualiser)", "uploader": "Coldplay", "duration": 370},
+        ]
+        track = Track(name="🌈", artists=["Coldplay"], duration_ms=370000)
+        self.assertEqual(
+            [c.id for c in YouTubeExtractor._rank_entries(entries, track)], ["right", "other"]
+        )
+
+    def test_plain_upload_beats_the_live_variant(self):
+        # Measured on 2026-12-03: the live video (1,43M views, position 3) beat
+        # the studio upload (37k views, position 5) by 0.0026 with a 0.03 bonus.
+        candidates = self.candidates("un_giorno_credi")
+        self.assertEqual([c.id for c in candidates[:2]], ["rVLYfRVRB3c", "B-gJBnwiDSY"])
+        self.assertEqual(candidates[0].title, "Un giorno credi")
+
+    def test_canonical_bonus_never_overturns_a_canonical_bracketed_upload(self):
+        # The counter-proof: here the bracketed upload is the canonical one
+        # (position 0, 438M views) and the plain one a late reupload.
+        self.assertEqual(self.candidates("all_the_small_things")[0].id, "9Ht5RZpzPqw")
 
     def test_related_artist_tier(self):
         self.assertEqual(

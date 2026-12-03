@@ -85,7 +85,11 @@ class YouTubeExtractor:
     _POSITION_WEIGHT = 0.13
     _POPULARITY_WEIGHT = 0.05
     _BRACKET_PENALTY = 0.03
-    _CANONICAL_BONUS = 0.03
+    # Must outrun the noise a marked variant collects on its own (measured
+    # 0.033); a canonical bracketed upload still leads by 0.13.
+    _CANONICAL_BONUS = 0.05
+    _GLYPH_BONUS = 0.10
+    _GLYPH_PATTERN = re.compile(r"[^\w\s]+")
     _CHANNEL_BONUS = 0.04
     _STOPWORDS = frozenset(
         {
@@ -125,12 +129,38 @@ class YouTubeExtractor:
         return text or (title or "").strip()
 
     @staticmethod
-    def _title_recall(candidate_title: str, track_title: str) -> float:
+    def _title_recall(candidate_title: str, track_title: str) -> Optional[float]:
+        """Share of the tracked title's words in the candidate, or None.
+
+        None means the title has no words to compare ("🌈"): not "the candidate
+        is unrelated", but "this question cannot be asked".
+        """
         wanted = YouTubeExtractor._tokens(track_title)
         if not wanted:
-            return 0.0
+            return None
         present = set(YouTubeExtractor._tokens(candidate_title))
         return sum(1 for token in wanted if token in present) / len(wanted)
+
+    @staticmethod
+    def _glyph_runs(text: str) -> List[str]:
+        """Runs of characters outside letters/digits/space.
+
+        Presentation selectors are dropped so ✖️ (U+2716 U+FE0F) and ✖ match.
+        """
+        cleaned = (text or "").replace("\ufe0f", "").replace("\ufe0e", "")
+        return YouTubeExtractor._GLYPH_PATTERN.findall(cleaned)
+
+    @staticmethod
+    def _glyph_bonus(candidate_title: str, track_title: str) -> float:
+        """The title's own symbols found in the candidate: the only title
+        evidence a word-less title can offer."""
+        wanted = YouTubeExtractor._glyph_runs(track_title)
+        if not wanted:
+            return 0.0
+        present = YouTubeExtractor._glyph_runs(candidate_title)
+        if any(needle in run for run in present for needle in wanted):
+            return YouTubeExtractor._GLYPH_BONUS
+        return 0.0
 
     @staticmethod
     def _artist_keys(artists: List[str]) -> List[str]:
@@ -385,7 +415,13 @@ class YouTubeExtractor:
             )
             # Core recall carries the score (a MusicBrainz disambiguator is
             # noise), the raw recall only breaks ties toward the exact title.
-            title_score = min(1.0, recall_core + 0.15 * recall_raw)
+            title_gate = recall_raw is not None
+            if title_gate:
+                title_score = min(1.0, recall_core + 0.15 * recall_raw)
+                glyph = 0.0
+            else:
+                title_score = 0.0
+                glyph = YouTubeExtractor._glyph_bonus(title, track_title)
             cleanliness = YouTubeExtractor._title_cleanliness(
                 title, track_title, core_title, artists
             )
@@ -399,6 +435,7 @@ class YouTubeExtractor:
                     "position": position,
                     "official": official,
                     "recall_raw": recall_raw,
+                    "title_gate": title_gate,
                     "title_score": title_score,
                     "artist_tier": artist_tier,
                     "diff": diff,
@@ -409,6 +446,7 @@ class YouTubeExtractor:
                         + YouTubeExtractor._CLEANLINESS_WEIGHT * cleanliness
                         + YouTubeExtractor._POSITION_WEIGHT * position_score
                         + YouTubeExtractor._POPULARITY_WEIGHT * popularity
+                        + glyph
                         + (
                             YouTubeExtractor._CHANNEL_BONUS
                             if official
@@ -421,12 +459,15 @@ class YouTubeExtractor:
         # A plain official upload of the same song beats its own bracketed
         # official variants ("Song (NEW VERSION)", "Song (Remix)"): no keyword
         # list, only the presence of a bracketed sibling on the same channel.
+        # An empty key (a title with no word at all) would match every other
+        # empty key: not evidence of a shared song.
         bracketed_official_keys = {
             tuple(sorted(YouTubeExtractor._tokens(YouTubeExtractor._core_title(row["title"]))))
             for row in rows
             if row["official"]
             and YouTubeExtractor._BRACKETED_PATTERN.search(row["title"])
         }
+        bracketed_official_keys.discard(())
         for row in rows:
             if row["official"] and not YouTubeExtractor._BRACKETED_PATTERN.search(
                 row["title"]
@@ -442,9 +483,15 @@ class YouTubeExtractor:
                     row["score"] += YouTubeExtractor._CANONICAL_BONUS
 
         def viable(row) -> bool:
-            if row["title_score"] < YouTubeExtractor._TITLE_RECALL_MIN:
+            if row["title_gate"] and row["title_score"] < YouTubeExtractor._TITLE_RECALL_MIN:
                 return False
-            if row["official"] or row["diff"] is None:
+            if row["diff"] is None:
+                duration_ok = True
+            elif not row["title_gate"]:
+                # Without a title the duration is the only remaining proof of
+                # "same track": the artist-channel exemption no longer applies.
+                duration_ok = row["diff"] <= YouTubeExtractor._DURATION_TOLERANCE_S
+            elif row["official"]:
                 duration_ok = True
             elif row["artist_tier"] >= 0.7:
                 duration_ok = row["diff"] <= YouTubeExtractor._DURATION_ARTIST_SPAN_S
@@ -462,7 +509,7 @@ class YouTubeExtractor:
         # the score, not a hard key, so a clearly better title can win.
         kept.sort(
             key=lambda row: (
-                row["recall_raw"] < 1.0,
+                row["recall_raw"] != 1.0,
                 -row["score"],
                 row["position"],
             )

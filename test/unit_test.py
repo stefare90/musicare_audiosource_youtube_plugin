@@ -38,7 +38,7 @@ class TestYouTubePluginUnit(unittest.TestCase):
     def test_plugin_metadata(self):
         self.assertEqual(self.plugin.id, "org.musicare.audiosource.youtube")
         self.assertEqual(self.plugin.name, "YouTube Audio Source")
-        self.assertEqual(self.plugin.version, "1.3.1")
+        self.assertEqual(self.plugin.version, "1.3.2")
 
     def test_manifest_version_matches_plugin_version(self):
         manifest = os.path.join(os.path.dirname(__file__), "..", "plugin.json")
@@ -432,6 +432,55 @@ class TestSearchGates(unittest.TestCase):
         # A title made only of a bracketed group must not collapse to nothing.
         self.assertEqual(YouTubeExtractor._core_title("(Intro)"), "(Intro)")
 
+    def test_segment_queries_split_dashes_skip_the_artist_and_cap(self):
+        self.assertEqual(
+            YouTubeExtractor._segment_queries("DA BUTTARE - Il cazzo", ["Marracash"]),
+            ["DA BUTTARE", "Il cazzo"],
+        )
+        # The head is the artist credit: only the song segment is worth a query.
+        self.assertEqual(
+            YouTubeExtractor._segment_queries("Måneskin - Zitti e buoni", ["Måneskin"]),
+            ["Zitti e buoni"],
+        )
+        self.assertEqual(
+            YouTubeExtractor._segment_queries("A - B - C - D", []), ["A", "B", "C"]
+        )
+        self.assertEqual(YouTubeExtractor._segment_queries("A - A - B", []), ["A", "B"])
+        self.assertEqual(YouTubeExtractor._segment_queries("Ti fa stare bene", []), [])
+        # A dash inside brackets belongs to the disambiguator, not to the title.
+        self.assertEqual(
+            YouTubeExtractor._segment_queries(
+                YouTubeExtractor._core_title(
+                    "La caduta di Atlante (Il peso - Sopruso o giustizia)"
+                ),
+                ["Caparezza"],
+            ),
+            [],
+        )
+        # _core_title returns the raw title when stripping would empty it.
+        self.assertEqual(YouTubeExtractor._segment_queries("(Intro) - (Outro)", []), [])
+
+    def test_search_queries_append_title_segments_last(self):
+        self.assertEqual(
+            YouTubeExtractor._build_search_queries(track_from_fixture("da_buttare")),
+            [
+                "ytsearch15:DA BUTTARE - Il cazzo - Marracash",
+                "ytsearch15:DA BUTTARE - Marracash",
+                "ytsearch15:Il cazzo - Marracash",
+            ],
+        )
+
+    def test_search_queries_ignore_dashes_inside_brackets(self):
+        self.assertEqual(
+            YouTubeExtractor._build_search_queries(
+                track_from_fixture("la_caduta_di_atlante")
+            ),
+            [
+                "ytsearch15:La caduta di Atlante (Il peso - Sopruso o giustizia) - Caparezza",
+                "ytsearch15:La caduta di Atlante - Caparezza",
+            ],
+        )
+
     def test_tokens_keep_non_latin_titles(self):
         self.assertEqual(
             YouTubeExtractor._title_recall(
@@ -682,6 +731,30 @@ class TestSearchGates(unittest.TestCase):
         self.assertEqual(issued, [raw, core])
 
     @patch("src.extractor.yt_dlp.YoutubeDL")
+    def test_album_subtitle_falls_back_to_a_title_segment(self, mock_ydl_cls):
+        # Recorded on 2026-12-07: the album subtitle ("- Il cazzo") makes
+        # YouTube answer zero results; the head of the title finds the official
+        # upload.
+        raw = "ytsearch15:DA BUTTARE - Il cazzo - Marracash"
+        segment = "ytsearch15:DA BUTTARE - Marracash"
+        responses = {
+            raw: [],
+            segment: load_fixture("da_buttare")[0],
+        }
+        mock_ydl = MagicMock()
+        mock_ydl_cls.return_value.__enter__.return_value = mock_ydl
+        mock_ydl.extract_info.side_effect = lambda query, download=False: {
+            "entries": responses.get(query, [])
+        }
+
+        candidates = self.plugin.search_candidates(track_from_fixture("da_buttare"))
+
+        self.assertEqual(candidates[0].id, "oTm8Uii85Ro")
+        self.assertEqual(candidates[0].artist, "Marracash")
+        issued = [call.args[0] for call in mock_ydl.extract_info.call_args_list]
+        self.assertEqual(issued, [raw, segment])
+
+    @patch("src.extractor.yt_dlp.YoutubeDL")
     def test_core_query_skipped_when_artist_channel_wins(self, mock_ydl_cls):
         mock_ydl = MagicMock()
         mock_ydl_cls.return_value.__enter__.return_value = mock_ydl
@@ -834,7 +907,11 @@ class TestSearchGates(unittest.TestCase):
     def test_recorded_tracks_regression_table(self, mock_ydl_cls):
         """One row per measured track: first hit and query count must not drift."""
         with open(FIXTURES, encoding="utf-8") as fh:
-            responses = {case["query"]: case["entries"] for case in json.load(fh).values()}
+            cases = json.load(fh).values()
+        responses = {}
+        for case in cases:
+            responses[case["query"]] = case["entries"]
+            responses.update(case.get("responses", {}))
 
         expected = {
             "una_chiave": ("orgycZTgvUQ", 1),
@@ -856,6 +933,7 @@ class TestSearchGates(unittest.TestCase):
             "have_you_ever_seen_the_rain": ("bO28lB1uwp4", 1),
             "tranne_te_multiword": ("VkE9YpbqJHI", 1),
             "blinding_lights_multiword": ("fHI8X4OXluQ", 1),
+            "da_buttare": ("oTm8Uii85Ro", 2),
         }
 
         mock_ydl = MagicMock()

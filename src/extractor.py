@@ -31,6 +31,7 @@ class YouTubeExtractor:
         r"\s*[-–—]\s*(?:(?:19|20)\d{2}\s+)?remaster(?:ed)?(?:\s+(?:19|20)\d{2})?.*$",
         re.IGNORECASE,
     )
+    _DASH_SEPARATOR_PATTERN = re.compile(r"\s+[-–—]\s+")
 
     @staticmethod
     def _artist_terms(track: Track) -> List[str]:
@@ -46,9 +47,12 @@ class YouTubeExtractor:
     def _build_search_queries(track: Track) -> List[str]:
         # Raw join first (one request in the common case); the smart split
         # (packed artist credits) and the core title (MusicBrainz
-        # disambiguators) are fallbacks. At most 3 queries, 1 in the happy
-        # path. 15 hits cost the same as 5 (measured): depth for the
-        # same-song filter below, which needs more than the top-5 to work with.
+        # disambiguators) are fallbacks. The title segments run last: an album
+        # subtitle after a dash can zero the search (measured: "DA BUTTARE -
+        # Il cazzo" -> 0 entries, while "DA BUTTARE" finds the official
+        # upload). At most 6 queries, 1 in the happy path. 15 hits cost the
+        # same as 5 (measured): depth for the same-song filter below, which
+        # needs more than the top-5 to work with.
         artists = [a.strip() for a in (track.artists or []) if a and a.strip()]
         title = track.name.strip()
         suffix = f" - {' '.join(artists)}" if artists else ""
@@ -61,6 +65,8 @@ class YouTubeExtractor:
         # (measured: "La caduta di Atlante (Il peso - …)" -> 0 entries).
         if YouTubeExtractor._tokens(core) != YouTubeExtractor._tokens(title):
             queries.append(f"ytsearch15:{core}{suffix}")
+        for segment in YouTubeExtractor._segment_queries(core, artists):
+            queries.append(f"ytsearch15:{segment}{suffix}")
         return list(dict.fromkeys(queries))
 
     # YouTube channel naming conventions (not words with meaning): stripped
@@ -76,6 +82,7 @@ class YouTubeExtractor:
     _DURATION_TOLERANCE_S = 15
     _DURATION_ARTIST_SPAN_S = 30
     _TOP_CANDIDATES = 10
+    _MAX_SEGMENT_QUERIES = 3
     _EXACT_ARTIST_TIER = 0.9
     _RELATED_ARTIST_TIER = 0.8
     _TITLE_WEIGHT = 0.30
@@ -127,6 +134,35 @@ class YouTubeExtractor:
         text = YouTubeExtractor._EDITION_SUFFIX_PATTERN.sub("", text)
         text = re.sub(r"\s+", " ", text).strip(" -–—:|/")
         return text or (title or "").strip()
+
+    @staticmethod
+    def _segment_queries(title: str, artists: List[str]) -> List[str]:
+        """Fallback query texts from a title split on dashes, in reading order.
+
+        A MusicBrainz title can carry an album subtitle after a dash
+        ("DA BUTTARE - Il cazzo"), and some words make YouTube answer zero
+        results, hiding an upload that a shorter query finds. The *core* title
+        is split, so dashes inside brackets never produce segments; the
+        artist-only segment is dropped because the query already carries the
+        artist ("Måneskin - Zitti e buoni" -> "Zitti e buoni").
+        """
+        artist_keys = set(YouTubeExtractor._artist_keys(artists))
+        parts = YouTubeExtractor._DASH_SEPARATOR_PATTERN.split(title or "")
+        if len(parts) < 2:
+            return []
+        segments: List[str] = []
+        seen = set()
+        for part in parts:
+            # _core_title returns the raw title when stripping brackets would
+            # empty it ("(Intro) - (Outro)"): clean the segment here too.
+            part = YouTubeExtractor._BRACKETED_PATTERN.sub(" ", part)
+            part = re.sub(r"\s+", " ", part).strip(" -–—:|/")
+            key = YouTubeExtractor._compact(part)
+            if not key or key in seen or key in artist_keys:
+                continue
+            seen.add(key)
+            segments.append(part)
+        return segments[: YouTubeExtractor._MAX_SEGMENT_QUERIES]
 
     @staticmethod
     def _title_recall(candidate_title: str, track_title: str) -> Optional[float]:

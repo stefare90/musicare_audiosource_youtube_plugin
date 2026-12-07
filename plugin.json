@@ -3,7 +3,7 @@
     "packageId": "musicare_audiosource_youtube_plugin",
     "type": "audioSource",
     "name": "YouTube Audio Source",
-    "version": "1.3.1",
+    "version": "1.3.2",
     "pluginSdkVersion": "2.0.0",
     "author": "MusicAre Team",
     "description": "High-performance YouTube Music audio streaming source powered by yt-dlp.",

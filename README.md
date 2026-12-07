@@ -32,9 +32,9 @@ and the app would be left without an audio source: the manifest and the installe
 
 ## 🔎 Search query construction
 
-`search_candidates` issues **at most 3** queries (`ytsearch15:`, first 15 hits
-— same latency as 5, measured) and stops as soon as the best candidate comes
-from the artist side (official channel or the artist's own handle):
+`search_candidates` issues **at most 6** queries (`ytsearch15:`, first 15
+hits — same latency as 5, measured) and stops as soon as the best candidate
+comes from the artist side (official channel or the artist's own handle):
 
 1. **Raw join** of the title plus the provider artist list: `ytsearch15:Fanculo - Marracash 22simba` (one request in the common case).
 2. **Smart split** (fallback, only if the raw form is empty): one entry packing
@@ -47,6 +47,15 @@ from the artist side (official channel or the artist's own handle):
    with the core title; *Ti fa stare bene* returns live bootlegs raw and
    `telecaparezza` first with the core title. One extra request only on those
    misses, never in the happy path.
+4. **Title segments** (same fallback condition): the **core** title is split on
+   ` - ` / ` – ` / `—` and each segment is searched in reading order, at most
+   **3**. A MusicBrainz album subtitle can make YouTube answer zero results:
+   *DA BUTTARE - Il cazzo* returns **0 entries** raw and with the core title
+   (which keeps the subtitle), while `DA BUTTARE - Marracash` returns 15 and the
+   official upload first (`oTm8Uii85Ro`). The artist-only segment is dropped
+   (`Måneskin - Zitti e buoni` → `Zitti e buoni`), dashes inside brackets never
+   produce segments, and residual brackets are stripped (a title made only of
+   groups, `(Intro) - (Outro)`, yields no segment).
 
 Single clean artists collapse to one query (both forms coincide), exactly as
 before. Rationale: the metadata provider may list the featured artist first
@@ -142,6 +151,13 @@ the signals YouTube exposes in the cheap search phase, `(Live)` and
 `(Official Music Video)` are indistinguishable, so the plain-vs-variant rule is
 a weighted bonus (see above), not a keyword list — a variant whose own views
 and position outweigh 0.05 can still win.
+
+**Filtered queries**: YouTube itself answers `estimatedResults: "0"` for some
+terms, whatever the client (measured: `cazzo`, `puttana`, `dick` → 0;
+`merda`, `Fanculo - Marracash 22simba` → regular results, so it is neither a
+language rule nor "any profanity"). The segment fallback recovers a track
+when the filtered term sits in an album subtitle; a track whose **only** name
+is such a term has no alternative query and remains unfindable by text search.
 
 ## 🛡️ Player-client fallback (bot-check / age-gate)
 

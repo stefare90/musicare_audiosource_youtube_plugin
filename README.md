@@ -390,3 +390,15 @@ The tool will:
 
 * **GitHub Releases**: Attach `plugin.zip` as a release asset matching the version in `plugin.json` (e.g. tag `1.1.0`). The MusicAre host application automatically discovers, downloads, and updates plugins via the GitHub REST API.
 * **Local Import**: Transfer `plugin.zip` to your device and import it directly into MusicAre via the in-app file picker.
+
+---
+
+## License
+
+This project is licensed under the **GNU General Public License v3.0 only**
+(GPL-3.0-only). It is free and open source software, and commercial use is permitted.
+Anyone who distributes the plugin or modified versions of it must publish the
+corresponding source code under the same license.
+
+Releases published up to version 1.3.2 remain under the terms they were published
+with (no `LICENSE` file means all rights reserved).
